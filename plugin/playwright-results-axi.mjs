@@ -2296,10 +2296,11 @@ var init_trace = __esm({
 
 // src/commands.ts
 import { existsSync as existsSync5, readdirSync as readdirSync3, realpathSync as realpathSync3 } from "node:fs";
-import { delimiter as delimiter2, join as join5, relative as relative2 } from "node:path";
+import { delimiter as delimiter2, isAbsolute as isAbsolute2, join as join5, relative as relative2 } from "node:path";
 function displayPath(path) {
   const rel = relative2(process.cwd(), path);
-  return rel && !rel.startsWith("..") ? `./${rel}` : path;
+  const shown = rel && !rel.startsWith("..") && !isAbsolute2(rel) ? `./${rel}` : path;
+  return shown.replace(/\\/g, "/");
 }
 function requireReport(target) {
   const path = findReport(target);

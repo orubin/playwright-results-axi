@@ -38,7 +38,7 @@ describe("home view", () => {
   it("says plainly when there is no report", () => {
     const r = run([], tmpDir());
     expect(r.code).toBe(0);
-    expect(r.out).toMatch(/report: none found in /);
+    expect(r.out).toMatch(/report: "?none found in /);
   });
 });
 

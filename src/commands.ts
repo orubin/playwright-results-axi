@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, realpathSync } from "node:fs";
-import { delimiter, join, relative } from "node:path";
+import { delimiter, isAbsolute, join, relative } from "node:path";
 import { AxiError, installSessionStartHooks, sessionStartHookStatus } from "axi-sdk-js";
 import { bool, num, parseArgs, str, type CommandSpec } from "./args.js";
 import {
@@ -61,9 +61,11 @@ export const SPECS = {
 // ---------------------------------------------------------------------------
 // Shared pieces.
 
+/** Paths for agents: relative to the current folder when inside it, and always with `/`, on every OS. */
 function displayPath(path: string): string {
   const rel = relative(process.cwd(), path);
-  return rel && !rel.startsWith("..") ? `./${rel}` : path;
+  const shown = rel && !rel.startsWith("..") && !isAbsolute(rel) ? `./${rel}` : path;
+  return shown.replace(/\\/g, "/");
 }
 
 function requireReport(target: string | undefined): Report {
