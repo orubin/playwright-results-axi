@@ -1,0 +1,10 @@
+{
+  "name": "playwright-results-axi",
+  "version": "0.1.0",
+  "description": "Playwright test results for agents: failures grouped by cause, one test's error, run diffs and trace API calls, in token-efficient TOON. Shows the latest report at session start.",
+  "author": { "name": "Or Rubin", "url": "https://github.com/orubin" },
+  "homepage": "https://github.com/orubin/playwright-results-axi",
+  "repository": "https://github.com/orubin/playwright-results-axi",
+  "license": "MIT",
+  "keywords": ["playwright", "testing", "e2e", "axi", "toon"]
+}

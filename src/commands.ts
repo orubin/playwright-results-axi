@@ -1,0 +1,448 @@
+import { existsSync, readdirSync, realpathSync } from "node:fs";
+import { delimiter, join, relative } from "node:path";
+import { AxiError, installSessionStartHooks, sessionStartHookStatus } from "axi-sdk-js";
+import { bool, num, parseArgs, str, type CommandSpec } from "./args.js";
+import {
+  countVerdicts,
+  findReport,
+  findTests,
+  groupFailures,
+  loadReport,
+  localAttachmentPath,
+  VERDICTS,
+  type Report,
+  type TestRow,
+  type Verdict,
+} from "./report.js";
+import { isAsset, isProblem, readTrace, shortUrl } from "./trace.js";
+import { formatDuration, formatTime, plural, truncate } from "./util.js";
+
+export const BIN = "playwright-results-axi";
+type Out = Record<string, unknown>;
+
+// ---------------------------------------------------------------------------
+// Command specs: flags, arity, usage. The help text in cli.ts is built from the same names.
+
+export const SPECS = {
+  summary: { name: "summary", flags: {}, maxPositionals: 1, usage: `${BIN} summary [report]` },
+  failures: {
+    name: "failures",
+    flags: { group: "number", file: "string", grep: "string", project: "string", limit: "number" },
+    maxPositionals: 1,
+    usage: `${BIN} failures [report] [--group <n>] [--file <text>] [--grep <text>] [--project <name>] [--limit <n>]`,
+  },
+  list: {
+    name: "list",
+    flags: { status: "string", file: "string", grep: "string", project: "string", limit: "number" },
+    maxPositionals: 1,
+    usage: `${BIN} list [report] --status <${VERDICTS.join("|")}> [--file <text>] [--grep <text>] [--limit <n>]`,
+  },
+  show: {
+    name: "show",
+    flags: { report: "string", artifacts: "string", full: "boolean" },
+    maxPositionals: 1,
+    usage: `${BIN} show <file:line[@project] | title text> [--report <path>] [--artifacts <dir>] [--full]`,
+  },
+  diff: {
+    name: "diff",
+    flags: { limit: "number" },
+    maxPositionals: 2,
+    usage: `${BIN} diff <base-report> <head-report> [--limit <n>]`,
+  },
+  trace: {
+    name: "trace",
+    flags: { all: "boolean", filter: "string", limit: "number" },
+    maxPositionals: 1,
+    usage: `${BIN} trace <trace.zip | unzipped dir> [--filter <text>] [--all] [--limit <n>]`,
+  },
+  setup: { name: "setup", flags: { project: "boolean" }, maxPositionals: 1, usage: `${BIN} setup hooks [--project]` },
+  hook: { name: "hook", flags: {}, maxPositionals: 0, usage: `${BIN} hook` },
+} satisfies Record<string, CommandSpec>;
+
+// ---------------------------------------------------------------------------
+// Shared pieces.
+
+function displayPath(path: string): string {
+  const rel = relative(process.cwd(), path);
+  return rel && !rel.startsWith("..") ? `./${rel}` : path;
+}
+
+function requireReport(target: string | undefined): Report {
+  const path = findReport(target);
+  if (!path) {
+    throw new AxiError(`no Playwright JSON report found in ${process.cwd()}`, "NOT_FOUND", [
+      `Pass one: \`${cmd()} summary <path/to/results.json>\``,
+      "Or write one: `npx playwright test --reporter=json > results.json`",
+    ]);
+  }
+  return loadReport(path);
+}
+
+function reportLine(report: Report): string {
+  const when = formatTime(report.startTime);
+  return `${displayPath(report.path)}${when ? ` (${when}, ran ${formatDuration(report.durationMs)})` : ""}`;
+}
+
+function totalsLine(tests: TestRow[]): string {
+  const c = countVerdicts(tests);
+  const parts = VERDICTS.filter((v) => c[v] > 0 || v === "failed").map((v) => `${c[v]} ${v.replace(/-/g, " ")}`);
+  return `${c.total} tests: ${parts.join(", ")}`;
+}
+
+function filterTests(tests: TestRow[], file?: string, grep?: string, project?: string): TestRow[] {
+  const g = grep?.toLowerCase();
+  return tests.filter(
+    (t) =>
+      (!file || t.file.includes(file)) &&
+      (!g || t.title.toLowerCase().includes(g) || t.describe.some((d) => d.toLowerCase().includes(g))) &&
+      (!project || t.project === project),
+  );
+}
+
+function failed(tests: TestRow[]): TestRow[] {
+  return tests.filter((t) => t.verdict === "failed");
+}
+
+function shortTitle(t: TestRow, limit = 90): string {
+  return t.title.length > limit ? `${t.title.slice(0, limit)}...` : t.title;
+}
+
+function reportArgHint(target: string | undefined): string {
+  return target ? ` ${target}` : "";
+}
+
+// ---------------------------------------------------------------------------
+// Home view: what the agent sees first, and what the session hook prints.
+
+export function home(): Out {
+  const path = findReport(undefined);
+  if (!path) {
+    return {
+      report: `none found in ${process.cwd()}`,
+      help: [
+        `Run \`${cmd()} summary <path/to/results.json>\` to read a report elsewhere`,
+        "Write one with `npx playwright test --reporter=json > results.json`",
+      ],
+    };
+  }
+  const report = loadReport(path);
+  const groups = groupFailures(failed(report.tests));
+  const out: Out = { report: reportLine(report), totals: totalsLine(report.tests) };
+  if (report.globalErrors.length) out.global_errors = report.globalErrors.map((e) => truncate(e.split("\n")[0], 200).text);
+  if (groups.length) {
+    out.top_failures = groups.slice(0, 3).map((g, i) => ({ group: i + 1, tests: g.tests.length, error: g.signature }));
+  }
+  out.help = groups.length
+    ? [`Run \`${cmd()} failures\` for all ${plural(groups.length, "failure group")}`, `Run \`${cmd()} show <file:line>\` for one test`]
+    : [`Run \`${cmd()} list --status skipped\` to see what did not run`];
+  return out;
+}
+
+let cached: string | undefined;
+/** The command to suggest in help lines. */
+export function cmd(): string {
+  return (cached ??= invocation());
+}
+
+/** How this process can be run again: the bare name when PATH resolves to it, else `node "<file>"`. */
+export function invocation(): string {
+  const self = process.argv[1] ? safeRealpath(process.argv[1]) : undefined;
+  if (!self) return BIN;
+  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
+    if (dir && safeRealpath(join(dir, BIN)) === self) return BIN;
+  }
+  return self.includes("'") ? `node "${self}"` : `node '${self}'`;
+}
+
+function safeRealpath(p: string): string | undefined {
+  try {
+    return realpathSync(p);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Session-start context: two lines when a report is here, nothing otherwise. */
+export function hook(args: string[]): string {
+  parseArgs(args, SPECS.hook);
+  let path: string | undefined;
+  try {
+    path = findReport(undefined);
+  } catch {
+    return "";
+  }
+  if (!path) return tracesHint();
+  try {
+    const report = loadReport(path);
+    const c = countVerdicts(report.tests);
+    const run = cmd();
+    return [
+      `${BIN}: Playwright report ${reportLine(report)}: ${c.failed} failed, ${c.flaky} flaky of ${c.total}.`,
+      `Run \`${run}\` for the top failures, \`${run} failures\` for all of them, \`${run} --help\` for every command.`,
+    ].join("\n");
+  } catch {
+    return "";
+  }
+}
+
+/** One line when the folder holds Playwright traces but no report; nothing otherwise. */
+function tracesHint(): string {
+  let traces: string[] = [];
+  try {
+    traces = readdirSync(process.cwd()).filter((n) => /trace.*\.zip$/i.test(n));
+  } catch {
+    return "";
+  }
+  if (traces.length === 0) return "";
+  const shown = traces.slice(0, 3).join(", ") + (traces.length > 3 ? `, and ${traces.length - 3} more` : "");
+  return `${BIN}: Playwright trace${traces.length === 1 ? "" : "s"} here (${shown}). Run \`${cmd()} trace <file>\` for its API calls (failed first), failed steps and test errors.`;
+}
+
+// ---------------------------------------------------------------------------
+
+export function summary(args: string[]): Out {
+  const p = parseArgs(args, SPECS.summary);
+  const report = requireReport(p.positionals[0]);
+  const out: Out = { report: reportLine(report), totals: totalsLine(report.tests) };
+  if (report.projects.length > 1) {
+    out.projects = report.projects.map((name) => {
+      const c = countVerdicts(report.tests.filter((t) => t.project === name));
+      return { project: name, total: c.total, failed: c.failed, flaky: c.flaky, skipped: c.skipped + c["did-not-run"] };
+    });
+  }
+  if (report.globalErrors.length) out.global_errors = report.globalErrors.map((e) => truncate(e.split("\n")[0], 300).text);
+  const groups = groupFailures(failed(report.tests));
+  if (groups.length) {
+    out.top_failures = groups.slice(0, 5).map((g, i) => ({
+      group: i + 1,
+      tests: g.tests.length,
+      error: g.signature,
+      example: g.tests[0].ref,
+    }));
+  }
+  const slow = [...report.tests].sort((a, b) => b.durationMs - a.durationMs).slice(0, 3).filter((t) => t.durationMs > 0);
+  if (slow.length) out.slowest = slow.map((t) => ({ ref: t.ref, took: formatDuration(t.durationMs), verdict: t.verdict }));
+  const hint = reportArgHint(p.positionals[0]);
+  out.help = groups.length
+    ? [`Run \`${cmd()} failures${hint}\` for every failure group`, `Run \`${cmd()} list${hint} --status flaky\` for the flaky tests`]
+    : [`Run \`${cmd()} list${hint} --status skipped\` to see what was skipped`];
+  return out;
+}
+
+export function failures(args: string[]): Out | string {
+  const p = parseArgs(args, SPECS.failures);
+  const report = requireReport(p.positionals[0]);
+  const pool = failed(filterTests(report.tests, str(p, "file"), str(p, "grep"), str(p, "project")));
+  const hint = reportArgHint(p.positionals[0]);
+  if (pool.length === 0) {
+    const scoped = str(p, "file") || str(p, "grep") || str(p, "project") ? " matching these filters" : "";
+    return `failures: 0 failed tests${scoped} in ${displayPath(report.path)} (${totalsLine(report.tests)})`;
+  }
+  const groups = groupFailures(pool);
+  const groupNo = p.flags.group as number | undefined;
+  if (groupNo !== undefined) {
+    const g = groups[groupNo - 1];
+    if (!g) {
+      throw new AxiError(`there is no group ${groupNo}; this report has ${plural(groups.length, "failure group")}`, "VALIDATION_ERROR", [
+        `Run \`${cmd()} failures${hint}\` to list the groups`,
+      ]);
+    }
+    const limit = num(p, "limit", 50);
+    const out: Out = {
+      group: groupNo,
+      error: g.signature,
+      count: `${Math.min(limit, g.tests.length)} of ${g.tests.length} tests`,
+      tests: g.tests.slice(0, limit).map((t) => ({ ref: t.ref, title: shortTitle(t), attempts: t.attempts.length })),
+      help: [`Run \`${cmd()} show <ref>${p.positionals[0] ? ` --report ${p.positionals[0]}` : ""}\` for the full error and attachments`],
+    };
+    if (g.tests.length > limit) (out.help as string[]).push(`Run with \`--limit ${g.tests.length}\` to see all ${g.tests.length}`);
+    return out;
+  }
+  const limit = num(p, "limit", 20);
+  const out: Out = {
+    report: reportLine(report),
+    count: `${pool.length} failed tests in ${plural(groups.length, "group")}${groups.length > limit ? `, showing the ${limit} largest` : ""}`,
+    groups: groups.slice(0, limit).map((g, i) => ({ group: i + 1, tests: g.tests.length, error: g.signature, example: g.tests[0].ref })),
+    help: [`Run \`${cmd()} failures${hint} --group <n>\` to list the tests of a group`, `Run \`${cmd()} show <example>\` for one test's error and trace`],
+  };
+  if (groups.length > limit) (out.help as string[]).push(`Run with \`--limit ${groups.length}\` to see every group`);
+  return out;
+}
+
+export function list(args: string[]): Out | string {
+  const p = parseArgs(args, SPECS.list);
+  const status = str(p, "status");
+  if (!status) {
+    throw new AxiError("--status is required", "VALIDATION_ERROR", [`Usage: ${SPECS.list.usage}`]);
+  }
+  if (!VERDICTS.includes(status as Verdict)) {
+    throw new AxiError(`unknown status "${status}"`, "VALIDATION_ERROR", [`Use one of: ${VERDICTS.join(", ")}`]);
+  }
+  const report = requireReport(p.positionals[0]);
+  const matched = filterTests(report.tests, str(p, "file"), str(p, "grep"), str(p, "project")).filter((t) => t.verdict === status);
+  if (matched.length === 0) return `tests: 0 ${status.replace(/-/g, " ")} tests in ${displayPath(report.path)} (${totalsLine(report.tests)})`;
+  const limit = num(p, "limit", 50);
+  const out: Out = {
+    count: `${Math.min(limit, matched.length)} of ${matched.length} ${status.replace(/-/g, " ")} tests`,
+    tests: matched.slice(0, limit).map((t) => ({ ref: t.ref, title: shortTitle(t), attempts: t.attempts.join(" ") || "none" })),
+  };
+  if (matched.length > limit) out.help = [`Run with \`--limit ${matched.length}\` to see all ${matched.length}`];
+  return out;
+}
+
+export function show(args: string[]): Out {
+  const p = parseArgs(args, SPECS.show);
+  const query = p.positionals[0];
+  if (!query) throw new AxiError("a test is required", "VALIDATION_ERROR", [`Usage: ${SPECS.show.usage}`]);
+  const report = requireReport(str(p, "report"));
+  const matches = findTests(report, query);
+  if (matches.length === 0) {
+    throw new AxiError(`no test matches "${query}" in ${displayPath(report.path)}`, "NOT_FOUND", [
+      `Run \`${cmd()} failures\` or \`${cmd()} list --status <status>\` to find its file:line`,
+    ]);
+  }
+  if (matches.length > 1) {
+    throw new AxiError(`"${query}" matches ${matches.length} tests`, "AMBIGUOUS", [
+      ...matches.slice(0, 5).map((t) => `${cmd()} show ${t.ref}  (${shortTitle(t, 60)})`),
+      ...(matches.length > 5 ? [`and ${matches.length - 5} more: use file:line to pick one`] : []),
+    ]);
+  }
+  const t = matches[0];
+  const full = bool(p, "full");
+  const artifacts = str(p, "artifacts");
+  const test: Out = {
+    ref: t.ref,
+    title: t.title,
+  };
+  if (t.describe.length) test.describe = t.describe.join(" > ");
+  test.project = t.project;
+  test.verdict = t.verdict;
+  test.attempts = t.attempts.join(" ") || "none";
+  test.took = formatDuration(t.durationMs);
+  if (t.errorLocation) test.error_at = t.errorLocation;
+  const help: string[] = [];
+  if (t.error) {
+    const cut = full ? { text: t.error, truncated: false } : truncate(t.error, 1200);
+    test.error = cut.text;
+    if (cut.truncated) help.push(`Run \`${cmd()} show ${t.ref} --full\` for the whole error`);
+  }
+  const out: Out = { test };
+  if (t.annotations.length) out.annotations = t.annotations.map((a) => ({ type: a.type, description: a.description ?? "" }));
+  // The last attempt's files, plus a trace from any attempt (traces usually come from the first retry).
+  const lastAttempt = Math.max(0, ...t.attachments.map((a) => a.attempt));
+  const files = t.attachments
+    .filter((a) => a.path && (a.attempt === lastAttempt || a.name === "trace"))
+    .map((a) => {
+      const local = localAttachmentPath(a.path, artifacts)!;
+      return { name: a.name, attempt: a.attempt, path: displayPath(local), here: existsSync(local) };
+    });
+  if (files.length) out.attachments = files;
+  const trace = files.find((f) => f.name === "trace");
+  if (trace) help.push(`Run \`${cmd()} trace ${trace.path}\` for its API calls and failed steps`);
+  if (files.length && !files.some((f) => f.here)) {
+    help.push(`Attachments are not on this machine: download the CI artifact and pass \`--artifacts <dir>\``);
+  }
+  if (t.stdout.trim()) {
+    const cut = full ? { text: t.stdout, truncated: false } : truncate(t.stdout.trim(), 500);
+    out.stdout = cut.text;
+  }
+  if (help.length) out.help = help;
+  return out;
+}
+
+export function diff(args: string[]): Out | string {
+  const p = parseArgs(args, SPECS.diff);
+  if (p.positionals.length !== 2) {
+    throw new AxiError("two reports are required: the base (before) and the head (after)", "VALIDATION_ERROR", [
+      `Usage: ${SPECS.diff.usage}`,
+    ]);
+  }
+  const base = requireReport(p.positionals[0]);
+  const head = requireReport(p.positionals[1]);
+  const key = (t: TestRow) => `${t.file}::${t.describe.join(">")}::${t.title}::${t.project}`;
+  const before = new Map(base.tests.map((t) => [key(t), t]));
+  const after = new Map(head.tests.map((t) => [key(t), t]));
+  const bad = (v: Verdict | undefined) => v === "failed";
+  const newFailures: TestRow[] = [];
+  const fixed: TestRow[] = [];
+  const stillFailing: TestRow[] = [];
+  const newlyFlaky: TestRow[] = [];
+  for (const [k, t] of after) {
+    const was = before.get(k)?.verdict;
+    if (bad(t.verdict) && bad(was)) stillFailing.push(t);
+    else if (bad(t.verdict)) newFailures.push(t);
+    else if (bad(was) && (t.verdict === "passed" || t.verdict === "flaky")) fixed.push(t);
+    if (t.verdict === "flaky" && was !== "flaky") newlyFlaky.push(t);
+  }
+  const added = [...after.keys()].filter((k) => !before.has(k)).length;
+  const removed = [...before.keys()].filter((k) => !after.has(k)).length;
+  if (!newFailures.length && !fixed.length && !stillFailing.length && !newlyFlaky.length) {
+    return `diff: no change in failures between ${displayPath(base.path)} and ${displayPath(head.path)} (${totalsLine(head.tests)}; ${added} added, ${removed} removed)`;
+  }
+  const limit = num(p, "limit", 30);
+  const rows = (list: TestRow[]) => list.slice(0, limit).map((t) => ({ ref: t.ref, title: shortTitle(t, 70) }));
+  const out: Out = {
+    base: reportLine(base),
+    head: reportLine(head),
+    change: `${newFailures.length} new failures, ${fixed.length} fixed, ${stillFailing.length} still failing, ${newlyFlaky.length} newly flaky, ${added} tests added, ${removed} removed`,
+  };
+  if (newFailures.length) {
+    out.new_failures = newFailures.slice(0, limit).map((t) => ({ ref: t.ref, error: t.signature ?? "" }));
+  }
+  if (fixed.length) out.fixed = rows(fixed);
+  if (stillFailing.length) out.still_failing = rows(stillFailing);
+  if (newlyFlaky.length) out.newly_flaky = rows(newlyFlaky);
+  const longest = Math.max(newFailures.length, fixed.length, stillFailing.length, newlyFlaky.length);
+  const help = [`Run \`${cmd()} show <ref> --report ${p.positionals[1]}\` for a new failure's error`];
+  if (longest > limit) help.push(`Run with \`--limit ${longest}\` to see every row`);
+  out.help = help;
+  return out;
+}
+
+export function trace(args: string[]): Out | string {
+  const p = parseArgs(args, SPECS.trace);
+  const path = p.positionals[0];
+  if (!path) throw new AxiError("a trace is required", "VALIDATION_ERROR", [`Usage: ${SPECS.trace.usage}`]);
+  const t = readTrace(path);
+  const filter = str(p, "filter");
+  const all = bool(p, "all");
+  const scoped = t.calls.filter((c) => (all || !isAsset(c.url)) && (!filter || c.url.includes(filter)));
+  const problems = scoped.filter(isProblem);
+  const limit = num(p, "limit", 40);
+  // Problems first, then the latest calls: the end of a trace is where a failure happens.
+  const shown = [...problems, ...scoped.filter((c) => !isProblem(c)).slice(-Math.max(0, limit - problems.length))].slice(0, limit);
+  shown.sort((a, b) => a.at - b.at);
+  const out: Out = {
+    trace: path,
+    requests: `${t.calls.length} total, ${scoped.length} ${all ? "shown" : "non-asset"}${filter ? ` matching "${filter}"` : ""}, ${problems.length} failed or unanswered`,
+  };
+  if (t.testErrors.length) out.test_errors = t.testErrors.map((e) => truncate(e, 300).text);
+  if (t.failedSteps.length) out.failed_steps = t.failedSteps.slice(0, 10).map((s) => ({ step: s.step, error: truncate(s.error, 200).text }));
+  if (shown.length) {
+    out.calls = shown.map((c) => ({ at: `${c.at}s`, method: c.method, status: c.status <= 0 ? "no answer" : c.status, ms: c.ms, path: shortUrl(c.url) }));
+  } else {
+    out.calls = `0 requests${filter ? ` matching "${filter}"` : ""} in this trace`;
+  }
+  const help: string[] = [];
+  if (scoped.length > shown.length) help.push(`Showing ${shown.length} of ${scoped.length}: every failed call plus the latest; use \`--limit ${scoped.length}\` for all`);
+  if (!all) help.push("Add `--all` to include scripts, styles and images");
+  if (!filter) help.push("Add `--filter /api/` to keep only matching URLs");
+  out.help = help;
+  return out;
+}
+
+export async function setup(args: string[]): Promise<Out> {
+  const p = parseArgs(args, SPECS.setup);
+  if (p.positionals[0] !== "hooks") {
+    throw new AxiError(`unknown setup target "${p.positionals[0] ?? ""}"`, "VALIDATION_ERROR", [`Run \`${cmd()} setup hooks\``]);
+  }
+  const scope = bool(p, "project") ? "project" : "user";
+  await installSessionStartHooks({ scope, marker: BIN, binaryNames: [BIN] });
+  const status = sessionStartHookStatus({ scope, marker: BIN });
+  return {
+    setup: `session hooks installed or already up to date (${scope} scope)`,
+    claude: status.claude.installed ? status.claude.path : "not installed",
+    codex: status.codex.installed ? status.codex.path : "not installed",
+    opencode: status.opencode.installed ? status.opencode.path : "not installed",
+  };
+}

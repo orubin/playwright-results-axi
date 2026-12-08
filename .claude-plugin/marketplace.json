@@ -1,0 +1,15 @@
+{
+  "name": "playwright-results-axi",
+  "owner": {
+    "name": "Or Rubin",
+    "url": "https://github.com/orubin"
+  },
+  "description": "Playwright test results for coding agents, built on the AXI principles.",
+  "plugins": [
+    {
+      "name": "playwright-results-axi",
+      "source": "./",
+      "description": "Playwright test results for agents: failures grouped by cause, one test's error, run diffs and trace API calls."
+    }
+  ]
+}

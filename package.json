@@ -1,0 +1,58 @@
+{
+  "name": "playwright-results-axi",
+  "version": "0.1.0",
+  "description": "AXI CLI for Playwright test results: failures grouped by cause, one test's error, run diffs and trace API calls, in token-efficient TOON",
+  "type": "module",
+  "license": "MIT",
+  "author": "Or Rubin",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/orubin/playwright-results-axi.git"
+  },
+  "keywords": [
+    "playwright",
+    "test-results",
+    "axi",
+    "toon",
+    "agent",
+    "cli",
+    "claude-code",
+    "e2e"
+  ],
+  "bin": {
+    "playwright-results-axi": "./dist/src/bin.js"
+  },
+  "files": [
+    "dist",
+    "plugin",
+    "skills/playwright-results-axi",
+    ".claude-plugin",
+    "hooks",
+    "LICENSE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p . && chmod +x dist/src/bin.js",
+    "build:skill": "tsx scripts/build-skill.ts",
+    "test": "npm run build && vitest run",
+    "test:watch": "vitest",
+    "dev": "tsx src/bin.ts",
+    "prepublishOnly": "npm run check",
+    "build:plugin": "node scripts/build-plugin.mjs",
+    "check": "npm run build && npm run skill:check && node scripts/build-plugin.mjs --check && vitest run",
+    "skill:check": "tsx scripts/build-skill.ts --check"
+  },
+  "dependencies": {
+    "axi-sdk-js": "^0.1.14"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.7"
+  }
+}
