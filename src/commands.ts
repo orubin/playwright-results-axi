@@ -56,7 +56,6 @@ export const SPECS = {
     usage: `${BIN} trace <trace.zip | unzipped dir> [--filter <text>] [--all] [--limit <n>]`,
   },
   setup: { name: "setup", flags: { project: "boolean" }, maxPositionals: 1, usage: `${BIN} setup hooks [--project]` },
-  hook: { name: "hook", flags: {}, maxPositionals: 0, usage: `${BIN} hook` },
 } satisfies Record<string, CommandSpec>;
 
 // ---------------------------------------------------------------------------
@@ -162,9 +161,8 @@ function safeRealpath(p: string): string | undefined {
   }
 }
 
-/** Session-start context: two lines when a report is here, nothing otherwise. */
-export function hook(args: string[]): string {
-  parseArgs(args, SPECS.hook);
+/** Session-start context: two lines when a report is here, nothing otherwise. Never fails: a hook must stay quiet. */
+export function hook(): string {
   let path: string | undefined;
   try {
     path = findReport(undefined);
@@ -384,7 +382,7 @@ export function diff(args: string[]): Out | string {
   const out: Out = {
     base: reportLine(base),
     head: reportLine(head),
-    change: `${newFailures.length} new failures, ${fixed.length} fixed, ${stillFailing.length} still failing, ${newlyFlaky.length} newly flaky, ${added} tests added, ${removed} removed`,
+    change: `${plural(newFailures.length, "new failure")}, ${fixed.length} fixed, ${stillFailing.length} still failing, ${newlyFlaky.length} newly flaky, ${plural(added, "test")} added, ${removed} removed`,
   };
   if (newFailures.length) {
     out.new_failures = newFailures.slice(0, limit).map((t) => ({ ref: t.ref, error: t.signature ?? "" }));
@@ -424,7 +422,11 @@ export function trace(args: string[]): Out | string {
     out.calls = `0 requests${filter ? ` matching "${filter}"` : ""} in this trace`;
   }
   const help: string[] = [];
-  if (scoped.length > shown.length) help.push(`Showing ${shown.length} of ${scoped.length}: every failed call plus the latest; use \`--limit ${scoped.length}\` for all`);
+  if (problems.length > limit) {
+    help.push(`Showing the first ${limit} of ${problems.length} failed calls; use \`--limit ${problems.length}\` to see them all`);
+  } else if (scoped.length > shown.length) {
+    help.push(`Showing ${shown.length} of ${scoped.length}: every failed call plus the latest; use \`--limit ${scoped.length}\` for all`);
+  }
   if (!all) help.push("Add `--all` to include scripts, styles and images");
   if (!filter) help.push("Add `--filter /api/` to keep only matching URLs");
   out.help = help;
@@ -436,13 +438,36 @@ export async function setup(args: string[]): Promise<Out> {
   if (p.positionals[0] !== "hooks") {
     throw new AxiError(`unknown setup target "${p.positionals[0] ?? ""}"`, "VALIDATION_ERROR", [`Run \`${cmd()} setup hooks\``]);
   }
+  const self = (process.argv[1] ?? "").replace(/\\/g, "/");
+  if (self.endsWith(`/plugin/${BIN}.mjs`)) {
+    // The plugin's path changes on every plugin update, and the plugin already has its own hook.
+    return { setup: "nothing to do: the Claude Code plugin already shows this tool's context at session start" };
+  }
   const scope = bool(p, "project") ? "project" : "user";
-  await installSessionStartHooks({ scope, marker: BIN, binaryNames: [BIN] });
+  const errors: string[] = [];
+  await installSessionStartHooks({
+    scope,
+    marker: BIN,
+    binaryNames: [BIN],
+    distEntrypoints: [`dist/bin/${BIN}.js`],
+    onError: (message) => errors.push(message),
+  });
   const status = sessionStartHookStatus({ scope, marker: BIN });
-  return {
-    setup: `session hooks installed or already up to date (${scope} scope)`,
+  const installed = [status.claude, status.codex, status.opencode].filter((s) => s.installed).length;
+  if (installed === 0) {
+    throw new AxiError(`no session hook was installed (${scope} scope)`, "SETUP_FAILED", [
+      ...errors.slice(0, 3),
+      `Install the CLI globally first: \`npm i -g ${BIN}\`, then run \`${BIN} setup hooks\``,
+    ]);
+  }
+  const out: Out = {
+    setup: `session hooks installed or already up to date in ${installed} of 3 agents (${scope} scope)`,
     claude: status.claude.installed ? status.claude.path : "not installed",
     codex: status.codex.installed ? status.codex.path : "not installed",
     opencode: status.opencode.installed ? status.opencode.path : "not installed",
   };
+  const notes = ["If you also use the Claude Code plugin, skip this: the plugin already adds a session hook"];
+  if (scope === "project") notes.push("Codex reads project hooks only with `[features].hooks = true` in your user ~/.codex/config.toml, so that one line is set there");
+  out.notes = notes;
+  return out;
 }

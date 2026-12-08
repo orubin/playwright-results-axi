@@ -2274,13 +2274,15 @@ function isProblem(c) {
 function shortUrl(url, queryLimit = 80) {
   try {
     const u = new URL(url);
-    const q = u.search.length > queryLimit ? `${u.search.slice(0, queryLimit)}...` : u.search;
+    const pairs = [...u.searchParams.entries()].map(([k, v]) => `${k}=${SECRET_KEY.test(k) ? "***" : v}`);
+    const search = pairs.length ? `?${pairs.join("&")}` : "";
+    const q = search.length > queryLimit ? `${search.slice(0, queryLimit)}...` : search;
     return `${u.pathname}${q}`;
   } catch {
-    return url.slice(0, 200);
+    return url.split("?")[0].slice(0, 200);
   }
 }
-var ASSET;
+var ASSET, SECRET_KEY;
 var init_trace = __esm({
   "src/trace.ts"() {
     "use strict";
@@ -2288,6 +2290,7 @@ var init_trace = __esm({
     init_zip();
     init_util();
     ASSET = /\.(js|mjs|css|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|otf|map|webm|mp4)(\?|$)/i;
+    SECRET_KEY = /token|code|sig|signature|secret|password|passwd|pwd|auth|session|apikey|api_key|key|credential|^x-amz-/i;
   }
 });
 
@@ -2371,8 +2374,7 @@ function safeRealpath(p) {
     return void 0;
   }
 }
-function hook(args) {
-  parseArgs(args, SPECS.hook);
+function hook() {
   let path;
   try {
     path = findReport(void 0);
@@ -2578,7 +2580,7 @@ function diff(args) {
   const out = {
     base: reportLine(base),
     head: reportLine(head),
-    change: `${newFailures.length} new failures, ${fixed.length} fixed, ${stillFailing.length} still failing, ${newlyFlaky.length} newly flaky, ${added} tests added, ${removed} removed`
+    change: `${plural(newFailures.length, "new failure")}, ${fixed.length} fixed, ${stillFailing.length} still failing, ${newlyFlaky.length} newly flaky, ${plural(added, "test")} added, ${removed} removed`
   };
   if (newFailures.length) {
     out.new_failures = newFailures.slice(0, limit).map((t) => ({ ref: t.ref, error: t.signature ?? "" }));
@@ -2616,7 +2618,11 @@ function trace(args) {
     out.calls = `0 requests${filter ? ` matching "${filter}"` : ""} in this trace`;
   }
   const help = [];
-  if (scoped.length > shown.length) help.push(`Showing ${shown.length} of ${scoped.length}: every failed call plus the latest; use \`--limit ${scoped.length}\` for all`);
+  if (problems.length > limit) {
+    help.push(`Showing the first ${limit} of ${problems.length} failed calls; use \`--limit ${problems.length}\` to see them all`);
+  } else if (scoped.length > shown.length) {
+    help.push(`Showing ${shown.length} of ${scoped.length}: every failed call plus the latest; use \`--limit ${scoped.length}\` for all`);
+  }
   if (!all) help.push("Add `--all` to include scripts, styles and images");
   if (!filter) help.push("Add `--filter /api/` to keep only matching URLs");
   out.help = help;
@@ -2627,15 +2633,37 @@ async function setup(args) {
   if (p.positionals[0] !== "hooks") {
     throw new AxiError(`unknown setup target "${p.positionals[0] ?? ""}"`, "VALIDATION_ERROR", [`Run \`${cmd()} setup hooks\``]);
   }
+  const self = (process.argv[1] ?? "").replace(/\\/g, "/");
+  if (self.endsWith(`/plugin/${BIN}.mjs`)) {
+    return { setup: "nothing to do: the Claude Code plugin already shows this tool's context at session start" };
+  }
   const scope = bool(p, "project") ? "project" : "user";
-  await installSessionStartHooks({ scope, marker: BIN, binaryNames: [BIN] });
+  const errors = [];
+  await installSessionStartHooks({
+    scope,
+    marker: BIN,
+    binaryNames: [BIN],
+    distEntrypoints: [`dist/bin/${BIN}.js`],
+    onError: (message) => errors.push(message)
+  });
   const status = sessionStartHookStatus({ scope, marker: BIN });
-  return {
-    setup: `session hooks installed or already up to date (${scope} scope)`,
+  const installed = [status.claude, status.codex, status.opencode].filter((s) => s.installed).length;
+  if (installed === 0) {
+    throw new AxiError(`no session hook was installed (${scope} scope)`, "SETUP_FAILED", [
+      ...errors.slice(0, 3),
+      `Install the CLI globally first: \`npm i -g ${BIN}\`, then run \`${BIN} setup hooks\``
+    ]);
+  }
+  const out = {
+    setup: `session hooks installed or already up to date in ${installed} of 3 agents (${scope} scope)`,
     claude: status.claude.installed ? status.claude.path : "not installed",
     codex: status.codex.installed ? status.codex.path : "not installed",
     opencode: status.opencode.installed ? status.opencode.path : "not installed"
   };
+  const notes = ["If you also use the Claude Code plugin, skip this: the plugin already adds a session hook"];
+  if (scope === "project") notes.push("Codex reads project hooks only with `[features].hooks = true` in your user ~/.codex/config.toml, so that one line is set there");
+  out.notes = notes;
+  return out;
 }
 var BIN, SPECS, cached;
 var init_commands = __esm({
@@ -2679,8 +2707,7 @@ var init_commands = __esm({
         maxPositionals: 1,
         usage: `${BIN} trace <trace.zip | unzipped dir> [--filter <text>] [--all] [--limit <n>]`
       },
-      setup: { name: "setup", flags: { project: "boolean" }, maxPositionals: 1, usage: `${BIN} setup hooks [--project]` },
-      hook: { name: "hook", flags: {}, maxPositionals: 0, usage: `${BIN} hook` }
+      setup: { name: "setup", flags: { project: "boolean" }, maxPositionals: 1, usage: `${BIN} setup hooks [--project]` }
     };
   }
 });
@@ -2694,7 +2721,7 @@ __export(cli_exports, {
 });
 async function main(argv = process.argv.slice(2)) {
   if (argv[0] === "hook") {
-    const text = hook(argv.slice(1));
+    const text = hook();
     if (text) process.stdout.write(`${text}
 `);
     return;
@@ -2704,9 +2731,10 @@ async function main(argv = process.argv.slice(2)) {
     version: VERSION,
     argv,
     topLevelHelp: TOP_LEVEL_HELP,
-    getCommandHelp: (command) => COMMAND_HELP[command],
+    getCommandHelp: (command) => Object.hasOwn(COMMAND_HELP, command) ? COMMAND_HELP[command] : void 0,
     home: () => home(),
-    commands: {
+    // A null-prototype map, so `constructor` or `toString` is an unknown command, not an Object member.
+    commands: Object.assign(/* @__PURE__ */ Object.create(null), {
       summary: (args) => summary(args),
       failures: (args) => failures(args),
       list: (args) => list(args),
@@ -2714,7 +2742,7 @@ async function main(argv = process.argv.slice(2)) {
       diff: (args) => diff(args),
       trace: (args) => trace(args),
       setup: (args) => setup(args)
-    }
+    })
   });
 }
 var DESCRIPTION, TOP_LEVEL_HELP, COMMAND_HELP;
@@ -2726,15 +2754,15 @@ var init_cli2 = __esm({
     init_version();
     DESCRIPTION = "Read Playwright test results: failures grouped by cause, one test's error, run-to-run diffs, and trace API calls";
     TOP_LEVEL_HELP = `usage: ${BIN} [command] [args] [flags]
-commands[8]:
-  (none)    home view: the report in this directory, totals and top failures
-  summary   totals, per-project counts, top failure groups, slowest tests
-  failures  failed tests grouped by cause; --group <n> lists one group
-  list      tests with one verdict (failed, flaky, skipped, did-not-run, ...)
-  show      one test: error, attempts, annotations, attachments
-  diff      what changed between two reports: new failures, fixed, flaky
-  trace     a trace.zip's API calls (failed ones first) and failed steps
-  setup     setup hooks: add the home view to Claude Code, Codex and OpenCode sessions
+commands[8]{command,description}:
+  (none),"no command: the report in this directory, totals and top failures"
+  summary,"totals, per-project counts, top failure groups, slowest tests"
+  failures,"failed tests grouped by cause; --group <n> lists one group"
+  list,"tests with one verdict: failed, flaky, skipped, did-not-run, ..."
+  show,"one test: error, attempts, annotations, attachments"
+  diff,"what changed between two reports: new failures, fixed, flaky"
+  trace,a trace.zip's API calls (failed first) and failed steps
+  setup,"setup hooks: show the home view at the start of Claude Code, Codex and OpenCode sessions"
 report: a Playwright JSON report path or folder; default: search the current directory (or $PW_RESULTS_REPORT)
 examples:
   ${BIN}
@@ -2829,7 +2857,7 @@ function tryFastPath(argv, options) {
   return true;
 }
 
-// src/bin.ts
+// src/bin/playwright-results-axi.ts
 init_version();
 if (!tryFastPath(process.argv.slice(2), { version: VERSION })) {
   const { main: main2 } = await Promise.resolve().then(() => (init_cli2(), cli_exports));

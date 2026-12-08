@@ -56,6 +56,10 @@ function runOne(task, condition, rep) {
   const started = Date.now();
   return new Promise((done) => {
     const child = spawn("claude", cli, { cwd: ws, stdio: ["ignore", "pipe", "pipe"] });
+    child.on("error", (e) => {
+      console.error(`cannot start claude: ${e.message}. Install Claude Code and put \`claude\` on PATH.`);
+      process.exit(1);
+    });
     let out = "";
     let err = "";
     child.stdout.on("data", (d) => (out += d));
@@ -79,6 +83,7 @@ function runOne(task, condition, rep) {
       }
       const answer = String(r.result ?? "");
       const checks = task.expect.map((re) => new RegExp(re, "i").test(answer));
+      if (checks.length === 0) throw new Error(`task ${task.id} has no expect patterns`);
       const u = r.usage ?? {};
       const row = {
         task: task.id,

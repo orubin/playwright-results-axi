@@ -1,0 +1,66 @@
+$ playwright-results-axi 
+bin: ~/.npm-global/bin/playwright-results-axi
+description: "Read Playwright test results: failures grouped by cause, one test's error, run-to-run diffs, and trace API calls"
+report: "./results.json (2026-01-05 02:00 UTC, ran 1m 1s)"
+totals: "8 tests: 1 passed, 3 failed, 1 flaky, 1 skipped, 1 interrupted, 1 did not run"
+top_failures[2]{group,tests,error}:
+  1,2,"Error: expect(locator).toBeVisible() failed | Locator: getByTestId('cart-count')"
+  2,1,"Test timeout of Nms exceeded. | waiting for getByRole('button', { name: 'Next' })"
+help[2]: Run `playwright-results-axi failures` for all 2 failure groups,"Run `playwright-results-axi show <file:line>` for one test"
+
+$ playwright-results-axi failures --group 1
+group: 1
+error: "Error: expect(locator).toBeVisible() failed | Locator: getByTestId('cart-count')"
+count: 2 of 2 tests
+tests[2]{ref,title,attempts}:
+  "cart.spec.ts:10@firefox",adds an item,3
+  "cart.spec.ts:20",removes an item,1
+help[1]: Run `playwright-results-axi show <ref>` for the full error and attachments
+
+$ playwright-results-axi show cart.spec.ts:10@firefox
+test:
+  ref: "cart.spec.ts:10@firefox"
+  title: adds an item
+  describe: cart
+  project: firefox
+  verdict: failed
+  attempts: failed failed failed
+  took: 15.9s
+  error_at: "cart.spec.ts:14"
+  error: "Error: expect(locator).toBeVisible() failed\n\nLocator: getByTestId('cart-count')\nExpected: visible\nTimeout: 5000ms\n\nCall log:\n  - waiting for getByTestId('cart-count')\n\n    at cart.spec.ts:14:5"
+annotations[1]{type,description}:
+  issue,SHOP-12
+attachments[2]{name,attempt,path,here}:
+  trace,2,./test-results/cart-adds-firefox-retry1/trace.zip,false
+  screenshot,3,./test-results/cart-adds-firefox-retry2/test-failed-1.png,false
+stdout: cart has 0 items
+help[2]: Run `playwright-results-axi trace ./test-results/cart-adds-firefox-retry1/trace.zip` for its API calls and failed steps,"Attachments are not on this machine: download the CI artifact and pass `--artifacts <dir>`"
+
+$ playwright-results-axi diff results.json today.json
+base: "./results.json (2026-01-05 02:00 UTC, ran 1m 1s)"
+head: "./today.json (2026-01-06 02:00 UTC, ran 59.0s)"
+change: "1 new failures, 1 fixed, 2 still failing, 1 newly flaky, 1 tests added, 1 removed"
+new_failures[1]{ref,error}:
+  "cart.spec.ts:10@chromium","Error: price mismatch: expected N, got N"
+fixed[1]{ref,title}:
+  "cart.spec.ts:10@firefox",adds an item
+still_failing[2]{ref,title}:
+  "cart.spec.ts:20",removes an item
+  "search.spec.ts:30",pages the results
+newly_flaky[1]{ref,title}:
+  "login.spec.ts:12",rejects a bad password
+help[1]: Run `playwright-results-axi show <ref> --report today.json` for a new failure's error
+
+$ playwright-results-axi trace trace.zip
+trace: trace.zip
+requests: "5 total, 4 non-asset, 2 failed or unanswered"
+test_errors[1]: Test timeout of 30000ms exceeded.
+failed_steps[1]{step,error}:
+  Expect toBeVisible,"Error: expect(locator).toBeVisible() failed | Locator: getByTestId('cart-count')"
+calls[4]{at,method,status,ms,path}:
+  0s,GET,200,300,/
+  1s,GET,200,120,/api/cart?user=1
+  2s,POST,500,950,/api/cart/items
+  3s,GET,no answer,-1,/api/recommendations
+help[2]: "Add `--all` to include scripts, styles and images",Add `--filter /api/` to keep only matching URLs
+

@@ -161,13 +161,20 @@ export function isProblem(c: NetworkCall): boolean {
   return c.status <= 0 || c.status >= 400;
 }
 
-/** Path and a short query, origin dropped: the host is the same on every line. */
+const SECRET_KEY = /token|code|sig|signature|secret|password|passwd|pwd|auth|session|apikey|api_key|key|credential|^x-amz-/i;
+
+/**
+ * Path and a short query, origin dropped (the host is the same on every line). Values of secret-looking
+ * query keys (tokens, OAuth codes, presigned signatures) are replaced by `***`.
+ */
 export function shortUrl(url: string, queryLimit = 80): string {
   try {
     const u = new URL(url);
-    const q = u.search.length > queryLimit ? `${u.search.slice(0, queryLimit)}...` : u.search;
+    const pairs = [...u.searchParams.entries()].map(([k, v]) => `${k}=${SECRET_KEY.test(k) ? "***" : v}`);
+    const search = pairs.length ? `?${pairs.join("&")}` : "";
+    const q = search.length > queryLimit ? `${search.slice(0, queryLimit)}...` : search;
     return `${u.pathname}${q}`;
   } catch {
-    return url.slice(0, 200);
+    return url.split("?")[0].slice(0, 200);
   }
 }

@@ -80,5 +80,6 @@ describe("URL helpers", () => {
   it("drops the origin and cuts a long query", () => {
     expect(shortUrl("https://x.example/api/a?b=1")).toBe("/api/a?b=1");
     expect(shortUrl(`https://x.example/api/a?q=${"z".repeat(200)}`, 10)).toBe("/api/a?q=zzzzzzz...");
+    expect(shortUrl("https://x.example/a?access_token=t0k&page=2")).toBe("/a?access_token=***&page=2");
   });
 });

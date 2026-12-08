@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { baseReport, emptyReport, headReport, makeZip, tmpDir, traceFiles, writeJson } from "./helpers.js";
 
 // Runs the built binary (`npm test` builds first), like an agent would.
-const BIN = fileURLToPath(new URL("../dist/src/bin.js", import.meta.url));
+const BIN = fileURLToPath(new URL("../dist/bin/playwright-results-axi.js", import.meta.url));
 
 function run(args: string[], cwd: string, env: Record<string, string> = {}) {
   const r = spawnSync(process.execPath, [BIN, ...args], {
@@ -111,7 +111,7 @@ describe("show", () => {
     expect(r.code).toBe(1);
     expect(r.out).toContain("matches 2 tests");
     expect(r.out).toContain("code: AMBIGUOUS");
-    expect(r.out).toMatch(/(playwright-results-axi|bin\.js'?) show cart\.spec\.ts:10@chromium/);
+    expect(r.out).toMatch(/playwright-results-axi(\.js')? show cart\.spec\.ts:10@chromium/);
   });
 
   it("reports an unknown test", () => {
@@ -128,7 +128,7 @@ describe("diff", () => {
     writeJson(dir, "head.json", headReport());
     const r = run(["diff", "base.json", "head.json"], dir);
     expect(r.code).toBe(0);
-    expect(r.out).toContain("1 new failures, 1 fixed, 2 still failing, 1 newly flaky, 1 tests added, 1 removed");
+    expect(r.out).toContain("1 new failure, 1 fixed, 2 still failing, 1 newly flaky, 1 test added, 1 removed");
     expect(r.out).toContain("Error: price mismatch: expected N, got N");
   });
 
@@ -208,7 +208,63 @@ describe("AXI contract", () => {
   });
 });
 
+describe("hardening", () => {
+  it("treats Object members as unknown commands", () => {
+    for (const name of ["constructor", "toString", "__proto__"]) {
+      const r = run([name], tmpDir());
+      expect(r.code).toBe(2);
+      expect(r.out).toContain(`Unknown command: ${name}`);
+    }
+    expect(run(["constructor", "--help"], tmpDir()).err).toBe("");
+  });
+
+  it("keeps secret query values out of trace output", () => {
+    const dir = tmpDir();
+    const files = traceFiles();
+    files["1-trace.network"] += "\n" + JSON.stringify({
+      type: "resource-snapshot",
+      snapshot: { startedDateTime: "2026-01-05T02:00:04.000Z", time: 5, request: { method: "GET", url: "https://shop.example/api/callback?code=abc123&state=ok&X-Amz-Signature=deadbeef" }, response: { status: 401 } },
+    });
+    writeFileSync(join(dir, "trace.zip"), makeZip(files));
+    const r = run(["trace", "trace.zip"], dir);
+    expect(r.out).toContain("/api/callback?code=***&state=ok&X-Amz-Signature=***");
+    expect(r.out).not.toContain("abc123");
+    expect(r.out).not.toContain("deadbeef");
+  });
+
+  it("says how many failed calls were left out when they exceed --limit", () => {
+    const dir = tmpDir();
+    writeFileSync(join(dir, "trace.zip"), makeZip(traceFiles()));
+    const r = run(["trace", "trace.zip", "--limit", "1"], dir);
+    expect(r.out).toContain("Showing the first 1 of 2 failed calls");
+  });
+});
+
+describe("setup hooks", () => {
+  it("installs a Claude Code hook into a scratch HOME and is idempotent", () => {
+    const home = tmpDir();
+    const env = { HOME: home, USERPROFILE: home };
+    const first = run(["setup", "hooks"], tmpDir(), env);
+    expect(first.code).toBe(0);
+    expect(first.out).toMatch(/installed or already up to date in [1-3] of 3 agents \(user scope\)/);
+    const settings = readFileSync(join(home, ".claude", "settings.json"), "utf8");
+    expect(settings).toContain("playwright-results-axi");
+    expect(run(["setup", "hooks"], tmpDir(), env).code).toBe(0);
+    expect(readFileSync(join(home, ".claude", "settings.json"), "utf8")).toBe(settings);
+  });
+
+  it("rejects an unknown setup target", () => {
+    expect(run(["setup", "everything"], tmpDir()).code).toBe(2);
+  });
+});
+
 describe("session hook", () => {
+  it("stays silent on any arguments", () => {
+    const r = run(["hook", "--help", "extra"], tmpDir());
+    expect(r.code).toBe(0);
+    expect(r.out + r.err).toBe("");
+  });
+
   it("prints two lines when a report is here", () => {
     const r = run(["hook"], project());
     expect(r.code).toBe(0);

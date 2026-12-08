@@ -5,15 +5,15 @@ import { VERSION } from "./version.js";
 export const DESCRIPTION = "Read Playwright test results: failures grouped by cause, one test's error, run-to-run diffs, and trace API calls";
 
 export const TOP_LEVEL_HELP = `usage: ${BIN} [command] [args] [flags]
-commands[8]:
-  (none)    home view: the report in this directory, totals and top failures
-  summary   totals, per-project counts, top failure groups, slowest tests
-  failures  failed tests grouped by cause; --group <n> lists one group
-  list      tests with one verdict (failed, flaky, skipped, did-not-run, ...)
-  show      one test: error, attempts, annotations, attachments
-  diff      what changed between two reports: new failures, fixed, flaky
-  trace     a trace.zip's API calls (failed ones first) and failed steps
-  setup     setup hooks: add the home view to Claude Code, Codex and OpenCode sessions
+commands[8]{command,description}:
+  (none),"no command: the report in this directory, totals and top failures"
+  summary,"totals, per-project counts, top failure groups, slowest tests"
+  failures,"failed tests grouped by cause; --group <n> lists one group"
+  list,"tests with one verdict: failed, flaky, skipped, did-not-run, ..."
+  show,"one test: error, attempts, annotations, attachments"
+  diff,"what changed between two reports: new failures, fixed, flaky"
+  trace,a trace.zip's API calls (failed first) and failed steps
+  setup,"setup hooks: show the home view at the start of Claude Code, Codex and OpenCode sessions"
 report: a Playwright JSON report path or folder; default: search the current directory (or $PW_RESULTS_REPORT)
 examples:
   ${BIN}
@@ -96,7 +96,7 @@ examples:
 export async function main(argv = process.argv.slice(2)): Promise<void> {
   // The plugin's session hook: plain text, silent when there is nothing to say.
   if (argv[0] === "hook") {
-    const text = hook(argv.slice(1));
+    const text = hook();
     if (text) process.stdout.write(`${text}\n`);
     return;
   }
@@ -105,16 +105,17 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
     version: VERSION,
     argv,
     topLevelHelp: TOP_LEVEL_HELP,
-    getCommandHelp: (command) => COMMAND_HELP[command],
+    getCommandHelp: (command) => (Object.hasOwn(COMMAND_HELP, command) ? COMMAND_HELP[command] : undefined),
     home: () => home(),
-    commands: {
-      summary: (args) => summary(args),
-      failures: (args) => failures(args),
-      list: (args) => list(args),
-      show: (args) => show(args),
-      diff: (args) => diff(args),
-      trace: (args) => trace(args),
-      setup: (args) => setup(args),
-    },
+    // A null-prototype map, so `constructor` or `toString` is an unknown command, not an Object member.
+    commands: Object.assign(Object.create(null) as Record<string, (args: string[]) => unknown>, {
+      summary: (args: string[]) => summary(args),
+      failures: (args: string[]) => failures(args),
+      list: (args: string[]) => list(args),
+      show: (args: string[]) => show(args),
+      diff: (args: string[]) => diff(args),
+      trace: (args: string[]) => trace(args),
+      setup: (args: string[]) => setup(args),
+    }) as Parameters<typeof runAxiCli>[0]["commands"],
   });
 }

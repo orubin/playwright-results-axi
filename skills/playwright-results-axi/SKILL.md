@@ -23,15 +23,15 @@ Every output ends with `help` lines that name the next command, already filled i
 
 ```
 usage: playwright-results-axi [command] [args] [flags]
-commands[8]:
-  (none)    home view: the report in this directory, totals and top failures
-  summary   totals, per-project counts, top failure groups, slowest tests
-  failures  failed tests grouped by cause; --group <n> lists one group
-  list      tests with one verdict (failed, flaky, skipped, did-not-run, ...)
-  show      one test: error, attempts, annotations, attachments
-  diff      what changed between two reports: new failures, fixed, flaky
-  trace     a trace.zip's API calls (failed ones first) and failed steps
-  setup     setup hooks: add the home view to Claude Code, Codex and OpenCode sessions
+commands[8]{command,description}:
+  (none),"no command: the report in this directory, totals and top failures"
+  summary,"totals, per-project counts, top failure groups, slowest tests"
+  failures,"failed tests grouped by cause; --group <n> lists one group"
+  list,"tests with one verdict: failed, flaky, skipped, did-not-run, ..."
+  show,"one test: error, attempts, annotations, attachments"
+  diff,"what changed between two reports: new failures, fixed, flaky"
+  trace,a trace.zip's API calls (failed first) and failed steps
+  setup,"setup hooks: show the home view at the start of Claude Code, Codex and OpenCode sessions"
 report: a Playwright JSON report path or folder; default: search the current directory (or $PW_RESULTS_REPORT)
 examples:
   npx -y playwright-results-axi

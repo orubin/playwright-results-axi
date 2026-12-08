@@ -7,7 +7,7 @@ import { readFile, writeFile } from "node:fs/promises";
 
 const out = new URL("../plugin/playwright-results-axi.mjs", import.meta.url);
 const result = await build({
-  entryPoints: ["src/bin.ts"],
+  entryPoints: ["src/bin/playwright-results-axi.ts"],
   bundle: true,
   platform: "node",
   format: "esm",

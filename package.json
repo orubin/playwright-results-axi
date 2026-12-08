@@ -20,7 +20,7 @@
     "e2e"
   ],
   "bin": {
-    "playwright-results-axi": "./dist/src/bin.js"
+    "playwright-results-axi": "./dist/bin/playwright-results-axi.js"
   },
   "files": [
     "dist",
@@ -35,11 +35,11 @@
     "node": ">=20"
   },
   "scripts": {
-    "build": "tsc -p . && chmod +x dist/src/bin.js",
+    "build": "tsc -p . && chmod +x dist/bin/playwright-results-axi.js",
     "build:skill": "tsx scripts/build-skill.ts",
     "test": "npm run build && vitest run",
     "test:watch": "vitest",
-    "dev": "tsx src/bin.ts",
+    "dev": "tsx src/bin/playwright-results-axi.ts",
     "prepublishOnly": "npm run check",
     "build:plugin": "node scripts/build-plugin.mjs",
     "check": "npm run build && npm run skill:check && node scripts/build-plugin.mjs --check && vitest run",
