@@ -18,7 +18,7 @@ A nightly Playwright run leaves a JSON report of several megabytes and a trace.z
 - **One call instead of a script.** `failures` reads all tests, takes the last attempt, strips colours, and groups by cause.
 - **Correct counts.** Every verdict is counted and checked against Playwright's own `stats`: passed, failed, flaky, skipped, interrupted, and **did-not-run** (no attempt at all, for example after `maxFailures` or a job timeout).
 - **Small output.** A 4.3 MB report becomes an 870-byte home view, and a 3.5 MB trace becomes a 5 KB list of calls.
-- **Read only and local.** It reads files on disk, never calls the network, and never prints headers, cookies, bodies or secret query values.
+- **Read only and local.** It reads files on disk and never prints headers, cookies, bodies or secret query values. Its only network call is to npm, and only when you run `update`.
 
 ## How it works
 
@@ -227,7 +227,7 @@ Every command has `--help`. An unknown flag fails with exit code 2 and lists the
 
 ## Privacy
 
-The tool only reads local files. Reports and traces can contain real data from the system under test, so:
+The tool only reads local files (the one exception: `update` asks the npm registry for the latest version). Reports and traces can contain real data from the system under test, so:
 
 - `trace` prints method, status, time and path. It never prints headers, cookies or bodies. The values of secret-looking query keys (`token`, `code`, `signature`, `key`, `X-Amz-*` and similar) show as `***`.
 - Stack paths are made relative to the test root, so CI machine paths don't leak.
