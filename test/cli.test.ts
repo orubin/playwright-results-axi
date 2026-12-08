@@ -123,6 +123,32 @@ describe("show", () => {
   });
 });
 
+describe("review v0.1.0 fixes", () => {
+  it("list --fields picks columns, ref always first, and rejects unknown ones", () => {
+    const r = run(["list", "--status", "failed", "--fields", "error_at,took"], project());
+    expect(r.out).toMatch(/tests\[3\]\{ref,error_at,took\}:/);
+    const bad = run(["list", "--status", "failed", "--fields", "colour"], project());
+    expect(bad.code).toBe(2);
+    expect(bad.out).toContain("Valid fields: ref, title, attempts");
+  });
+
+  it("list refuses --status and --verdict that disagree", () => {
+    expect(run(["list", "--status", "failed", "--verdict", "flaky"], project()).code).toBe(2);
+    expect(run(["list", "--status", "failed", "--verdict", "failed"], project()).code).toBe(0);
+  });
+
+  it("show hints carry --report forward", () => {
+    const dir = tmpDir();
+    writeJson(dir, "nightly.json", baseReport());
+    const amb = run(["show", "adds an item", "--report", "nightly.json"], dir);
+    expect(amb.out).toContain("show cart.spec.ts:10@chromium --report nightly.json");
+    const missing = run(["show", "nope.spec.ts:1", "--report", "nightly.json"], dir);
+    expect(missing.out).toContain("failures nightly.json");
+    const groups = run(["failures", "nightly.json"], dir);
+    expect(groups.out).toContain("show <example> --report nightly.json");
+  });
+});
+
 describe("diff", () => {
   it("splits changes into new failures, fixed, still failing and newly flaky", () => {
     const dir = tmpDir();
@@ -164,7 +190,7 @@ describe("trace", () => {
 
 describe("AXI contract", () => {
   it("prints the bare version", () => {
-    for (const flag of ["--version", "-v", "-V"]) expect(run([flag], tmpDir()).out.trim()).toBe("0.1.0");
+    for (const flag of ["--version", "-v", "-V"]) expect(run([flag], tmpDir()).out.trim()).toBe("0.1.1");
   });
 
   it("fails loud on an unknown flag, listing the valid ones (exit 2)", () => {
@@ -272,15 +298,15 @@ describe("session hook", () => {
     expect(r.code).toBe(0);
     expect(r.out.trim().split("\n")).toHaveLength(2);
     expect(r.out).toContain("3 failed, 1 flaky of 8");
+    expect(r.out).toMatch(/^help\[3\]: /m);
   });
 
   it("points at traces when there is no report", () => {
     const dir = tmpDir();
     writeFileSync(join(dir, "trace.zip"), makeZip(traceFiles()));
     const r = run(["hook"], dir);
-    expect(r.out.trim().split("\n")).toHaveLength(1);
-    expect(r.out).toContain("Playwright trace here (trace.zip)");
-    expect(r.out).toContain(" trace <file>");
+    expect(r.out).toContain("playwright_results: \"Playwright trace here: trace.zip\"");
+    expect(r.out).toMatch(/^help\[1\]: .* trace <file>/m);
   });
 
   it("prints nothing anywhere else", () => {

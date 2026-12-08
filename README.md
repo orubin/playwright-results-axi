@@ -104,7 +104,7 @@ playwright-results-axi setup hooks       # optional: session hook for Claude Cod
 npx skills add orubin/playwright-results-axi --skill playwright-results-axi   # or only the skill
 ```
 
-Install either the plugin or `setup hooks`, not both, or the summary shows twice.
+Install either the plugin or `setup hooks`, not both, or the summary shows twice. The plugin's hook is the quieter one: it prints only in a folder with a report or trace. A `setup hooks` hook runs the plain home view, which in other folders prints four lines saying no report was found.
 
 The tool reads Playwright's JSON reporter output. If your config doesn't write one yet:
 
@@ -216,7 +216,7 @@ It reads every browser context's network log in the trace, so calls from a secon
 | *(none)* | Where is the report, how did the run go, what are the top causes? |
 | `summary [report]` | Totals, per-project counts, the 5 biggest failure groups, the 3 slowest tests. |
 | `failures [report]` | Failed tests grouped by cause. `--group <n>`, `--file`, `--grep`, `--project`, `--limit`. |
-| `list [report] --status <verdict>` | Every test with one verdict: `passed`, `failed`, `flaky`, `skipped`, `interrupted`, `did-not-run`. |
+| `list [report] --status <verdict>` | Every test with one verdict: `passed`, `failed`, `flaky`, `skipped`, `interrupted`, `did-not-run`. `--fields` picks columns (title, attempts, project, took, error, error_at, ...). |
 | `show <file:line \| title>` | One test: every attempt, the last error, annotations, attachments, stdout. `--report`, `--artifacts`, `--full`. |
 | `diff <base> <head>` | New failures, fixed, still failing, newly flaky, added and removed tests. |
 | `trace <trace.zip \| dir>` | API calls (failed first), failed steps, test errors. `--filter`, `--all`, `--limit`. |
@@ -237,7 +237,7 @@ The tool only reads local files (the one exception: `update` asks the npm regist
 
 ```sh
 npm ci
-npm run check              # build, skill and bundle freshness, 69 tests
+npm run check              # build, skill and bundle freshness, 73 tests
 npm run build:skill        # regenerate skills/playwright-results-axi/SKILL.md from the CLI help
 npm run build:plugin       # regenerate plugin/playwright-results-axi.mjs (the plugin's bundled CLI)
 claude plugin validate .   # Claude Code plugin manifest, hook and skill

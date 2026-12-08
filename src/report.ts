@@ -335,7 +335,7 @@ function normalize(text: string): string {
     .replace(/\d+(\.\d+)?/g, "N")
     .replace(/\s+/g, " ")
     .trim()
-    .slice(0, 200);
+    .replace(/^(.{197}).{4,}$/s, "$1...");
 }
 
 export interface FailureGroup {

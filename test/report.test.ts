@@ -107,6 +107,12 @@ describe("errorSignature", () => {
     expect(errorSignature("Error: price mismatch\nCall log:\n  - something")).toBe("Error: price mismatch");
   });
 
+  it("marks a cut signature with ...", () => {
+    const sig = errorSignature(`Error: ${"x".repeat(400)}`);
+    expect(sig.length).toBe(200);
+    expect(sig.endsWith("...")).toBe(true);
+  });
+
   it("replaces uuids and long hex ids", () => {
     expect(errorSignature("Error: order 123e4567-e89b-12d3-a456-426614174000 not found (ab12cd34ef56ab78cd)")).toBe(
       "Error: order <id> not found (<hex>)",

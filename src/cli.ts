@@ -45,14 +45,16 @@ examples:
   list: `usage: ${BIN} list [report] --status <verdict> [flags]
 Tests with one verdict. Verdicts: passed, failed, flaky, skipped, interrupted, did-not-run.
 did-not-run = no attempt at all (max failures reached, job timeout); skipped = test.skip() or a skip annotation.
-flags[6]:
+flags[7]:
   --status <verdict>  required (--verdict works too)
   --file <text>       only tests whose file path contains text
   --grep <text>       only tests whose title contains text
   --project <name>    only one project
   --limit <n>         tests to show (default 50)
+  --fields <list>     columns after ref: title, attempts, project, verdict, took, file, describe, error, error_at (default: title,attempts)
 examples:
   ${BIN} list --status flaky
+  ${BIN} list --status failed --fields title,error_at,took
   ${BIN} list --status did-not-run --limit 200
 `,
   show: `usage: ${BIN} show <test> [flags]

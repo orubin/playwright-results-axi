@@ -1,6 +1,6 @@
 {
   "name": "playwright-results-axi",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "AXI CLI for Playwright test results: failures grouped by cause, one test's error, run diffs and trace API calls, in token-efficient TOON",
   "type": "module",
   "license": "MIT",
@@ -46,6 +46,7 @@
     "skill:check": "tsx scripts/build-skill.ts --check"
   },
   "dependencies": {
+    "@toon-format/toon": "^2.3.1",
     "axi-sdk-js": "^0.1.14"
   },
   "devDependencies": {

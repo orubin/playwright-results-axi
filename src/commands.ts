@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { delimiter, isAbsolute, join, relative } from "node:path";
+import { encode } from "@toon-format/toon";
 import { AxiError, installSessionStartHooks, sessionStartHookStatus } from "axi-sdk-js";
 import { bool, num, parseArgs, str, type CommandSpec } from "./args.js";
 import {
@@ -33,7 +34,7 @@ export const SPECS = {
   },
   list: {
     name: "list",
-    flags: { status: "string", verdict: "string", file: "string", grep: "string", project: "string", limit: "number" },
+    flags: { status: "string", verdict: "string", file: "string", grep: "string", project: "string", limit: "number", fields: "string" },
     maxPositionals: 1,
     usage: `${BIN} list [report] --status <${VERDICTS.join("|")}> [--file <text>] [--grep <text>] [--limit <n>]`,
   },
@@ -182,10 +183,10 @@ export function hook(): string {
     const report = loadReport(path);
     const c = countVerdicts(report.tests);
     const run = cmd();
-    return [
-      `${BIN}: Playwright report ${reportLine(report)}: ${c.failed} failed, ${c.flaky} flaky of ${c.total}.`,
-      `Run \`${run}\` for the top failures, \`${run} failures\` for all of them, \`${run} --help\` for every command.`,
-    ].join("\n");
+    return encode({
+      playwright_results: `Playwright report ${reportLine(report)}: ${c.failed} failed, ${c.flaky} flaky of ${c.total}`,
+      help: [`Run \`${run}\` for the top failures`, `Run \`${run} failures\` for all of them`, `Run \`${run} --help\` for every command`],
+    }).trimEnd();
   } catch {
     return "";
   }
@@ -201,7 +202,10 @@ function tracesHint(): string {
   }
   if (traces.length === 0) return "";
   const shown = traces.slice(0, 3).join(", ") + (traces.length > 3 ? `, and ${traces.length - 3} more` : "");
-  return `${BIN}: Playwright trace${traces.length === 1 ? "" : "s"} here (${shown}). Run \`${cmd()} trace <file>\` for its API calls (failed first), failed steps and test errors.`;
+  return encode({
+    playwright_results: `Playwright trace${traces.length === 1 ? "" : "s"} here: ${shown}`,
+    help: [`Run \`${cmd()} trace <file>\` for its API calls (failed first), failed steps and test errors`],
+  }).trimEnd();
 }
 
 // ---------------------------------------------------------------------------
@@ -269,7 +273,10 @@ export function failures(args: string[]): Out | string {
     report: reportLine(report),
     count: `${pool.length} failed tests in ${plural(groups.length, "group")}${groups.length > limit ? `, showing the ${limit} largest` : ""}`,
     groups: groups.slice(0, limit).map((g, i) => ({ group: i + 1, tests: g.tests.length, error: g.signature, example: g.tests[0].ref })),
-    help: [`Run \`${cmd()} failures${hint} --group <n>\` to list the tests of a group`, `Run \`${cmd()} show <example>\` for one test's error and trace`],
+    help: [
+      `Run \`${cmd()} failures${hint} --group <n>\` to list the tests of a group`,
+      `Run \`${cmd()} show <example>${p.positionals[0] ? ` --report ${p.positionals[0]}` : ""}\` for one test's error and trace`,
+    ],
   };
   if (groups.length > limit) (out.help as string[]).push(`Run with \`--limit ${groups.length}\` to see every group`);
   return out;
@@ -277,6 +284,9 @@ export function failures(args: string[]): Out | string {
 
 export function list(args: string[]): Out | string {
   const p = parseArgs(args, SPECS.list);
+  if (str(p, "status") && str(p, "verdict") && str(p, "status") !== str(p, "verdict")) {
+    throw new AxiError("--status and --verdict name the same filter: pass one", "VALIDATION_ERROR", [`Usage: ${SPECS.list.usage}`]);
+  }
   const status = str(p, "status") ?? str(p, "verdict");
   if (!status) {
     throw new AxiError("--status is required", "VALIDATION_ERROR", [`Usage: ${SPECS.list.usage}`]);
@@ -285,15 +295,45 @@ export function list(args: string[]): Out | string {
     throw new AxiError(`unknown status "${status}"`, "VALIDATION_ERROR", [`Use one of: ${VERDICTS.join(", ")}`]);
   }
   const report = requireReport(p.positionals[0]);
+  const fields = listFields(str(p, "fields"));
   const matched = filterTests(report.tests, str(p, "file"), str(p, "grep"), str(p, "project")).filter((t) => t.verdict === status);
   if (matched.length === 0) return `tests: 0 ${status.replace(/-/g, " ")} tests in ${displayPath(report.path)} (${totalsLine(report.tests)})`;
   const limit = num(p, "limit", 50);
   const out: Out = {
     count: `${Math.min(limit, matched.length)} of ${matched.length} ${status.replace(/-/g, " ")} tests`,
-    tests: matched.slice(0, limit).map((t) => ({ ref: t.ref, title: shortTitle(t), attempts: t.attempts.join(" ") || "none" })),
+    tests: matched.slice(0, limit).map((t) => listRow(t, fields)),
   };
   if (matched.length > limit) out.help = [`Run with \`--limit ${matched.length}\` to see all ${matched.length}`];
   return out;
+}
+
+const LIST_FIELDS: Record<string, (t: TestRow) => unknown> = {
+  ref: (t) => t.ref,
+  title: (t) => shortTitle(t),
+  attempts: (t) => t.attempts.join(" ") || "none",
+  project: (t) => t.project,
+  verdict: (t) => t.verdict,
+  took: (t) => formatDuration(t.durationMs),
+  file: (t) => t.file,
+  describe: (t) => t.describe.join(" > "),
+  error: (t) => (t.signature ? truncate(t.signature, 160).text : ""),
+  error_at: (t) => t.errorLocation ?? "",
+};
+const DEFAULT_LIST_FIELDS = ["ref", "title", "attempts"];
+
+/** `--fields title,took,error` (ref is always first); unknown names fail with the valid list. */
+function listFields(value: string | undefined): string[] {
+  if (!value) return DEFAULT_LIST_FIELDS;
+  const asked = value.split(",").map((f) => f.trim()).filter(Boolean);
+  const bad = asked.filter((f) => !(f in LIST_FIELDS));
+  if (bad.length) {
+    throw new AxiError(`unknown field${bad.length > 1 ? "s" : ""}: ${bad.join(", ")}`, "VALIDATION_ERROR", [`Valid fields: ${Object.keys(LIST_FIELDS).join(", ")}`]);
+  }
+  return ["ref", ...asked.filter((f) => f !== "ref")];
+}
+
+function listRow(t: TestRow, fields: string[]) {
+  return Object.fromEntries(fields.map((f) => [f, LIST_FIELDS[f](t)]));
 }
 
 export function show(args: string[]): Out {
@@ -301,15 +341,16 @@ export function show(args: string[]): Out {
   const query = p.positionals[0];
   if (!query) throw new AxiError("a test is required", "VALIDATION_ERROR", [`Usage: ${SPECS.show.usage}`]);
   const report = requireReport(str(p, "report"));
+  const rf = str(p, "report") ? ` --report ${str(p, "report")}` : "";
   const matches = findTests(report, query);
   if (matches.length === 0) {
     throw new AxiError(`no test matches "${query}" in ${displayPath(report.path)}`, "NOT_FOUND", [
-      `Run \`${cmd()} failures\` or \`${cmd()} list --status <status>\` to find its file:line`,
+      `Run \`${cmd()} failures${str(p, "report") ? ` ${str(p, "report")}` : ""}\` or \`${cmd()} list${str(p, "report") ? ` ${str(p, "report")}` : ""} --status <status>\` to find its file:line`,
     ]);
   }
   if (matches.length > 1) {
     throw new AxiError(`"${query}" matches ${matches.length} tests`, "AMBIGUOUS", [
-      ...matches.slice(0, 5).map((t) => `${cmd()} show ${t.ref}  (${shortTitle(t, 60)})`),
+      ...matches.slice(0, 5).map((t) => `${cmd()} show ${t.ref}${rf}  (${shortTitle(t, 60)})`),
       ...(matches.length > 5 ? [`and ${matches.length - 5} more: use file:line to pick one`] : []),
     ]);
   }
@@ -330,7 +371,7 @@ export function show(args: string[]): Out {
   if (t.error) {
     const cut = full ? { text: t.error, truncated: false } : truncate(t.error, 1200);
     test.error = cut.text;
-    if (cut.truncated) help.push(`Run \`${cmd()} show ${t.ref} --full\` for the whole error`);
+    if (cut.truncated) help.push(`Run \`${cmd()} show ${t.ref}${rf} --full\` for the whole error`);
   }
   const out: Out = { test };
   if (t.annotations.length) out.annotations = t.annotations.map((a) => ({ type: a.type, description: a.description ?? "" }));
@@ -476,6 +517,7 @@ export async function setup(args: string[]): Promise<Out> {
   };
   const notes = ["If you also use the Claude Code plugin, skip this: the plugin already adds a session hook"];
   if (scope === "project") notes.push("Codex reads project hooks only with `[features].hooks = true` in your user ~/.codex/config.toml, so that one line is set there");
+  if (errors.length) notes.unshift(...errors.slice(0, 3).map((e) => `not installed: ${e}`));
   out.notes = notes;
   return out;
 }

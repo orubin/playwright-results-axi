@@ -21,7 +21,7 @@ var VERSION;
 var init_version = __esm({
   "src/version.ts"() {
     "use strict";
-    VERSION = "0.1.0";
+    VERSION = "0.1.1";
   }
 });
 
@@ -2052,7 +2052,7 @@ function errorSignature(error) {
   return normalize(key);
 }
 function normalize(text) {
-  return text.replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "<id>").replace(/\b[0-9a-f]{16,}\b/gi, "<hex>").replace(/\d+(\.\d+)?/g, "N").replace(/\s+/g, " ").trim().slice(0, 200);
+  return text.replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "<id>").replace(/\b[0-9a-f]{16,}\b/gi, "<hex>").replace(/\d+(\.\d+)?/g, "N").replace(/\s+/g, " ").trim().replace(/^(.{197}).{4,}$/s, "$1...");
 }
 function groupFailures(tests) {
   const map = /* @__PURE__ */ new Map();
@@ -2138,7 +2138,7 @@ function readZip(buf) {
       const start = localOffset + 30 + buf.readUInt16LE(localOffset + 26) + buf.readUInt16LE(localOffset + 28);
       const data = buf.subarray(start, start + compressedSize);
       if (method === 0) return Buffer.from(data);
-      if (method === 8) return inflateRawSync(data);
+      if (method === 8) return inflateRawSync(data, { maxOutputLength: MAX_ENTRY_BYTES });
       throw new Error(`unsupported zip compression method ${method} for ${name}`);
     });
     p += 46 + nameLen + extraLen + commentLen;
@@ -2152,9 +2152,11 @@ function findEndOfCentralDirectory(buf) {
   }
   throw new Error("not a zip file");
 }
+var MAX_ENTRY_BYTES;
 var init_zip = __esm({
   "src/zip.ts"() {
     "use strict";
+    MAX_ENTRY_BYTES = 512 * 1024 * 1024;
   }
 });
 
@@ -2391,10 +2393,10 @@ function hook() {
     const report = loadReport(path);
     const c = countVerdicts(report.tests);
     const run = cmd();
-    return [
-      `${BIN}: Playwright report ${reportLine(report)}: ${c.failed} failed, ${c.flaky} flaky of ${c.total}.`,
-      `Run \`${run}\` for the top failures, \`${run} failures\` for all of them, \`${run} --help\` for every command.`
-    ].join("\n");
+    return encode({
+      playwright_results: `Playwright report ${reportLine(report)}: ${c.failed} failed, ${c.flaky} flaky of ${c.total}`,
+      help: [`Run \`${run}\` for the top failures`, `Run \`${run} failures\` for all of them`, `Run \`${run} --help\` for every command`]
+    }).trimEnd();
   } catch {
     return "";
   }
@@ -2408,7 +2410,10 @@ function tracesHint() {
   }
   if (traces.length === 0) return "";
   const shown = traces.slice(0, 3).join(", ") + (traces.length > 3 ? `, and ${traces.length - 3} more` : "");
-  return `${BIN}: Playwright trace${traces.length === 1 ? "" : "s"} here (${shown}). Run \`${cmd()} trace <file>\` for its API calls (failed first), failed steps and test errors.`;
+  return encode({
+    playwright_results: `Playwright trace${traces.length === 1 ? "" : "s"} here: ${shown}`,
+    help: [`Run \`${cmd()} trace <file>\` for its API calls (failed first), failed steps and test errors`]
+  }).trimEnd();
 }
 function summary(args) {
   const p = parseArgs(args, SPECS.summary);
@@ -2470,13 +2475,19 @@ function failures(args) {
     report: reportLine(report),
     count: `${pool.length} failed tests in ${plural(groups.length, "group")}${groups.length > limit ? `, showing the ${limit} largest` : ""}`,
     groups: groups.slice(0, limit).map((g, i) => ({ group: i + 1, tests: g.tests.length, error: g.signature, example: g.tests[0].ref })),
-    help: [`Run \`${cmd()} failures${hint} --group <n>\` to list the tests of a group`, `Run \`${cmd()} show <example>\` for one test's error and trace`]
+    help: [
+      `Run \`${cmd()} failures${hint} --group <n>\` to list the tests of a group`,
+      `Run \`${cmd()} show <example>${p.positionals[0] ? ` --report ${p.positionals[0]}` : ""}\` for one test's error and trace`
+    ]
   };
   if (groups.length > limit) out.help.push(`Run with \`--limit ${groups.length}\` to see every group`);
   return out;
 }
 function list(args) {
   const p = parseArgs(args, SPECS.list);
+  if (str(p, "status") && str(p, "verdict") && str(p, "status") !== str(p, "verdict")) {
+    throw new AxiError("--status and --verdict name the same filter: pass one", "VALIDATION_ERROR", [`Usage: ${SPECS.list.usage}`]);
+  }
   const status = str(p, "status") ?? str(p, "verdict");
   if (!status) {
     throw new AxiError("--status is required", "VALIDATION_ERROR", [`Usage: ${SPECS.list.usage}`]);
@@ -2485,30 +2496,44 @@ function list(args) {
     throw new AxiError(`unknown status "${status}"`, "VALIDATION_ERROR", [`Use one of: ${VERDICTS.join(", ")}`]);
   }
   const report = requireReport(p.positionals[0]);
+  const fields = listFields(str(p, "fields"));
   const matched = filterTests(report.tests, str(p, "file"), str(p, "grep"), str(p, "project")).filter((t) => t.verdict === status);
   if (matched.length === 0) return `tests: 0 ${status.replace(/-/g, " ")} tests in ${displayPath(report.path)} (${totalsLine(report.tests)})`;
   const limit = num(p, "limit", 50);
   const out = {
     count: `${Math.min(limit, matched.length)} of ${matched.length} ${status.replace(/-/g, " ")} tests`,
-    tests: matched.slice(0, limit).map((t) => ({ ref: t.ref, title: shortTitle(t), attempts: t.attempts.join(" ") || "none" }))
+    tests: matched.slice(0, limit).map((t) => listRow(t, fields))
   };
   if (matched.length > limit) out.help = [`Run with \`--limit ${matched.length}\` to see all ${matched.length}`];
   return out;
+}
+function listFields(value) {
+  if (!value) return DEFAULT_LIST_FIELDS;
+  const asked = value.split(",").map((f) => f.trim()).filter(Boolean);
+  const bad = asked.filter((f) => !(f in LIST_FIELDS));
+  if (bad.length) {
+    throw new AxiError(`unknown field${bad.length > 1 ? "s" : ""}: ${bad.join(", ")}`, "VALIDATION_ERROR", [`Valid fields: ${Object.keys(LIST_FIELDS).join(", ")}`]);
+  }
+  return ["ref", ...asked.filter((f) => f !== "ref")];
+}
+function listRow(t, fields) {
+  return Object.fromEntries(fields.map((f) => [f, LIST_FIELDS[f](t)]));
 }
 function show(args) {
   const p = parseArgs(args, SPECS.show);
   const query = p.positionals[0];
   if (!query) throw new AxiError("a test is required", "VALIDATION_ERROR", [`Usage: ${SPECS.show.usage}`]);
   const report = requireReport(str(p, "report"));
+  const rf = str(p, "report") ? ` --report ${str(p, "report")}` : "";
   const matches = findTests(report, query);
   if (matches.length === 0) {
     throw new AxiError(`no test matches "${query}" in ${displayPath(report.path)}`, "NOT_FOUND", [
-      `Run \`${cmd()} failures\` or \`${cmd()} list --status <status>\` to find its file:line`
+      `Run \`${cmd()} failures${str(p, "report") ? ` ${str(p, "report")}` : ""}\` or \`${cmd()} list${str(p, "report") ? ` ${str(p, "report")}` : ""} --status <status>\` to find its file:line`
     ]);
   }
   if (matches.length > 1) {
     throw new AxiError(`"${query}" matches ${matches.length} tests`, "AMBIGUOUS", [
-      ...matches.slice(0, 5).map((t2) => `${cmd()} show ${t2.ref}  (${shortTitle(t2, 60)})`),
+      ...matches.slice(0, 5).map((t2) => `${cmd()} show ${t2.ref}${rf}  (${shortTitle(t2, 60)})`),
       ...matches.length > 5 ? [`and ${matches.length - 5} more: use file:line to pick one`] : []
     ]);
   }
@@ -2529,7 +2554,7 @@ function show(args) {
   if (t.error) {
     const cut = full ? { text: t.error, truncated: false } : truncate(t.error, 1200);
     test.error = cut.text;
-    if (cut.truncated) help.push(`Run \`${cmd()} show ${t.ref} --full\` for the whole error`);
+    if (cut.truncated) help.push(`Run \`${cmd()} show ${t.ref}${rf} --full\` for the whole error`);
   }
   const out = { test };
   if (t.annotations.length) out.annotations = t.annotations.map((a) => ({ type: a.type, description: a.description ?? "" }));
@@ -2667,13 +2692,15 @@ async function setup(args) {
   };
   const notes = ["If you also use the Claude Code plugin, skip this: the plugin already adds a session hook"];
   if (scope === "project") notes.push("Codex reads project hooks only with `[features].hooks = true` in your user ~/.codex/config.toml, so that one line is set there");
+  if (errors.length) notes.unshift(...errors.slice(0, 3).map((e) => `not installed: ${e}`));
   out.notes = notes;
   return out;
 }
-var BIN, SPECS, cached;
+var BIN, SPECS, cached, LIST_FIELDS, DEFAULT_LIST_FIELDS;
 var init_commands = __esm({
   "src/commands.ts"() {
     "use strict";
+    init_dist();
     init_dist2();
     init_args();
     init_report();
@@ -2690,7 +2717,7 @@ var init_commands = __esm({
       },
       list: {
         name: "list",
-        flags: { status: "string", verdict: "string", file: "string", grep: "string", project: "string", limit: "number" },
+        flags: { status: "string", verdict: "string", file: "string", grep: "string", project: "string", limit: "number", fields: "string" },
         maxPositionals: 1,
         usage: `${BIN} list [report] --status <${VERDICTS.join("|")}> [--file <text>] [--grep <text>] [--limit <n>]`
       },
@@ -2714,6 +2741,19 @@ var init_commands = __esm({
       },
       setup: { name: "setup", flags: { project: "boolean" }, maxPositionals: 1, usage: `${BIN} setup hooks [--project]` }
     };
+    LIST_FIELDS = {
+      ref: (t) => t.ref,
+      title: (t) => shortTitle(t),
+      attempts: (t) => t.attempts.join(" ") || "none",
+      project: (t) => t.project,
+      verdict: (t) => t.verdict,
+      took: (t) => formatDuration(t.durationMs),
+      file: (t) => t.file,
+      describe: (t) => t.describe.join(" > "),
+      error: (t) => t.signature ? truncate(t.signature, 160).text : "",
+      error_at: (t) => t.errorLocation ?? ""
+    };
+    DEFAULT_LIST_FIELDS = ["ref", "title", "attempts"];
   }
 });
 
@@ -2798,14 +2838,16 @@ examples:
       list: `usage: ${BIN} list [report] --status <verdict> [flags]
 Tests with one verdict. Verdicts: passed, failed, flaky, skipped, interrupted, did-not-run.
 did-not-run = no attempt at all (max failures reached, job timeout); skipped = test.skip() or a skip annotation.
-flags[6]:
+flags[7]:
   --status <verdict>  required (--verdict works too)
   --file <text>       only tests whose file path contains text
   --grep <text>       only tests whose title contains text
   --project <name>    only one project
   --limit <n>         tests to show (default 50)
+  --fields <list>     columns after ref: title, attempts, project, verdict, took, file, describe, error, error_at (default: title,attempts)
 examples:
   ${BIN} list --status flaky
+  ${BIN} list --status failed --fields title,error_at,took
   ${BIN} list --status did-not-run --limit 200
 `,
       show: `usage: ${BIN} show <test> [flags]

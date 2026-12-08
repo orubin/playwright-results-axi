@@ -4,6 +4,9 @@ import { inflateRawSync } from "node:zlib";
  * Minimal zip reader for Playwright trace files: stored and deflated entries, no encryption.
  * shortcut: no zip64, enough for traces under 4 GB; upgrade if a trace ever crosses that.
  */
+/** Largest entry we inflate: real trace files are tens of MB. */
+export const MAX_ENTRY_BYTES = 512 * 1024 * 1024;
+
 export function readZip(buf: Buffer): Map<string, () => Buffer> {
   const eocd = findEndOfCentralDirectory(buf);
   const count = buf.readUInt16LE(eocd + 10);
@@ -24,7 +27,8 @@ export function readZip(buf: Buffer): Map<string, () => Buffer> {
       const start = localOffset + 30 + buf.readUInt16LE(localOffset + 26) + buf.readUInt16LE(localOffset + 28);
       const data = buf.subarray(start, start + compressedSize);
       if (method === 0) return Buffer.from(data);
-      if (method === 8) return inflateRawSync(data);
+      // A hostile or broken archive must not inflate without bound.
+      if (method === 8) return inflateRawSync(data, { maxOutputLength: MAX_ENTRY_BYTES });
       throw new Error(`unsupported zip compression method ${method} for ${name}`);
     });
     p += 46 + nameLen + extraLen + commentLen;
