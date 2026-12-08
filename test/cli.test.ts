@@ -30,6 +30,7 @@ describe("home view", () => {
     expect(r.out).toContain("bin: ");
     expect(r.out).toContain('report: "./results.json (2026-01-05 02:00 UTC, ran 1m 1s)"');
     expect(r.out).toContain("8 tests: 1 passed, 3 failed, 1 flaky, 1 skipped, 1 interrupted, 1 did not run");
+    expect(r.out).toContain("playwright_stats: \"expected 1, unexpected 4 (= failed + interrupted), flaky 1, skipped 2 (= skipped + did not run)\"");
     expect(r.out).toMatch(/top_failures\[2\]\{group,tests,error\}:/);
     expect(r.err).toBe("");
   });
@@ -79,7 +80,8 @@ describe("failures", () => {
 });
 
 describe("list", () => {
-  it("lists tests that never ran", () => {
+  it("lists tests that never ran, by --status or --verdict", () => {
+    expect(run(["list", "--verdict", "did-not-run"], project()).out).toContain("login.spec.ts:20");
     const r = run(["list", "--status", "did-not-run"], project());
     expect(r.code).toBe(0);
     expect(r.out).toContain("login.spec.ts:20");

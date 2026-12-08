@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 330" width="900" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif">
+  <title>playwright-results-axi: big files in, a few short lines out</title>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#8c959f"/>
+    </marker>
+  </defs>
+  <rect width="100%" height="100%" rx="12" fill="#ffffff" stroke="#e1e4e8"/>
+  <g font-size="15" font-weight="600" fill="#1f2328">
+    <rect x="20" y="30" width="200" height="62" rx="12" fill="#ddf4ff" stroke="#0969da" stroke-width="1.5"/>
+    <text x="38" y="58">results.json</text>
+    <rect x="20" y="132" width="200" height="62" rx="12" fill="#ddf4ff" stroke="#0969da" stroke-width="1.5"/>
+    <text x="38" y="160">trace.zip</text>
+    <rect x="20" y="234" width="200" height="62" rx="12" fill="#ddf4ff" stroke="#0969da" stroke-width="1.5"/>
+    <text x="38" y="262">test-results/</text>
+    <rect x="310" y="70" width="260" height="190" rx="16" fill="#fbefff" stroke="#8250df" stroke-width="2"/>
+    <text x="332" y="102">playwright-results-axi</text>
+    <rect x="660" y="70" width="220" height="86" rx="12" fill="#dafbe1" stroke="#1a7f37" stroke-width="1.5"/>
+    <text x="678" y="100">~1-5 KB answer</text>
+    <rect x="660" y="186" width="220" height="74" rx="12" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+    <text x="678" y="216">AI agent</text>
+  </g>
+  <g font-size="12.5" fill="#57606a">
+    <text x="38" y="79">JSON report, 4.3 MB</text>
+    <text x="38" y="181">37 MB, 3.5 MB of events</text>
+    <text x="38" y="283">screenshots, error context</text>
+    <text x="332" y="132">• count every verdict</text>
+    <text x="332" y="156">• group failures by cause</text>
+    <text x="332" y="180">• one test: error + files</text>
+    <text x="332" y="204">• diff two runs</text>
+    <text x="332" y="228">• trace: failed API calls first</text>
+    <text x="678" y="122">compact TOON table</text>
+    <text x="678" y="142">+ "run this next" hints</text>
+    <text x="678" y="240">Claude Code, Codex, ...</text>
+  </g>
+  <g stroke="#8c959f" stroke-width="2" fill="none" marker-end="url(#arrow)">
+    <path d="M220 61 C 265 61, 270 120, 308 130"/>
+    <path d="M220 163 L 308 165"/>
+    <path d="M220 265 C 265 265, 270 210, 308 200"/>
+    <path d="M570 140 L 658 115"/>
+    <path d="M770 156 L 770 184"/>
+  </g>
+</svg>

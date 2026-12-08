@@ -33,7 +33,7 @@ export const SPECS = {
   },
   list: {
     name: "list",
-    flags: { status: "string", file: "string", grep: "string", project: "string", limit: "number" },
+    flags: { status: "string", verdict: "string", file: "string", grep: "string", project: "string", limit: "number" },
     maxPositionals: 1,
     usage: `${BIN} list [report] --status <${VERDICTS.join("|")}> [--file <text>] [--grep <text>] [--limit <n>]`,
   },
@@ -88,6 +88,12 @@ function totalsLine(tests: TestRow[]): string {
   return `${c.total} tests: ${parts.join(", ")}`;
 }
 
+/** Playwright's own counters, so "unexpected" questions map without guessing (unexpected = failed + interrupted). */
+function statsLine(report: Report): string {
+  const s = report.stats;
+  return `expected ${s.expected}, unexpected ${s.unexpected} (= failed + interrupted), flaky ${s.flaky}, skipped ${s.skipped} (= skipped + did not run)`;
+}
+
 function filterTests(tests: TestRow[], file?: string, grep?: string, project?: string): TestRow[] {
   const g = grep?.toLowerCase();
   return tests.filter(
@@ -126,7 +132,7 @@ export function home(): Out {
   }
   const report = loadReport(path);
   const groups = groupFailures(failed(report.tests));
-  const out: Out = { report: reportLine(report), totals: totalsLine(report.tests) };
+  const out: Out = { report: reportLine(report), totals: totalsLine(report.tests), playwright_stats: statsLine(report) };
   if (report.globalErrors.length) out.global_errors = report.globalErrors.map((e) => truncate(e.split("\n")[0], 200).text);
   if (groups.length) {
     out.top_failures = groups.slice(0, 3).map((g, i) => ({ group: i + 1, tests: g.tests.length, error: g.signature }));
@@ -201,7 +207,7 @@ function tracesHint(): string {
 export function summary(args: string[]): Out {
   const p = parseArgs(args, SPECS.summary);
   const report = requireReport(p.positionals[0]);
-  const out: Out = { report: reportLine(report), totals: totalsLine(report.tests) };
+  const out: Out = { report: reportLine(report), totals: totalsLine(report.tests), playwright_stats: statsLine(report) };
   if (report.projects.length > 1) {
     out.projects = report.projects.map((name) => {
       const c = countVerdicts(report.tests.filter((t) => t.project === name));
@@ -269,7 +275,7 @@ export function failures(args: string[]): Out | string {
 
 export function list(args: string[]): Out | string {
   const p = parseArgs(args, SPECS.list);
-  const status = str(p, "status");
+  const status = str(p, "status") ?? str(p, "verdict");
   if (!status) {
     throw new AxiError("--status is required", "VALIDATION_ERROR", [`Usage: ${SPECS.list.usage}`]);
   }

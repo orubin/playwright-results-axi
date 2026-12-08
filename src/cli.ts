@@ -45,8 +45,8 @@ examples:
   list: `usage: ${BIN} list [report] --status <verdict> [flags]
 Tests with one verdict. Verdicts: passed, failed, flaky, skipped, interrupted, did-not-run.
 did-not-run = no attempt at all (max failures reached, job timeout); skipped = test.skip() or a skip annotation.
-flags[5]:
-  --status <verdict>  required
+flags[6]:
+  --status <verdict>  required (--verdict works too)
   --file <text>       only tests whose file path contains text
   --grep <text>       only tests whose title contains text
   --project <name>    only one project
