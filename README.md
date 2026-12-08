@@ -22,7 +22,7 @@ A nightly Playwright run leaves a JSON report of several megabytes and a trace.z
 
 ## How it works
 
-<p align="center"><img src="docs/architecture.svg" alt="results.json, trace.zip and test-results go into playwright-results-axi, which returns a 1-5 KB TOON answer to the agent" width="860"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/orubin/playwright-results-axi/main/docs/architecture.svg" alt="results.json, trace.zip and test-results go into playwright-results-axi, which returns a 1-5 KB TOON answer to the agent" width="860"></p>
 
 <details><summary>The same flow as a Mermaid diagram, with the session hook</summary>
 
@@ -52,7 +52,7 @@ flowchart LR
 ## Benchmark
 
 <!-- bench:start -->
-<p align="center"><img src="docs/benchmark.svg" alt="With playwright-results-axi: 20% cheaper, 39% faster, 27% fewer tokens, 20% fewer turns" width="760"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/orubin/playwright-results-axi/main/docs/benchmark.svg" alt="With playwright-results-axi: 20% cheaper, 39% faster, 27% fewer tokens, 20% fewer turns" width="760"></p>
 
 I ran the same headless Claude Code agent (Sonnet 5.5) 50 times on real data: a nightly Playwright report with 879 tests and 116 failures, and a 37 MB trace of a test that hung. That is 5 questions, each asked 5 times with the plugin and 5 times without. Both conditions got the identical prompt and the same tools: Bash, Read, Grep and Glob. The only difference was `--plugin-dir`, which adds this plugin's session hook and skill. The prompt never mentions the tool. Each answer was graded against the known right answer.
 
